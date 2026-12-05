@@ -309,6 +309,76 @@ const PALESTRA={{PALESTRA}};
 {
 const M={};
 const S={get(k){let v=null;try{v=localStorage.getItem(k)}catch(e){}return v===null&&k in M?M[k]:v},set(k,v){M[k]=v;try{localStorage.setItem(k,v)}catch(e){}}};
+/* ===== Sincronizzazione progressi via Gist privato ===== */
+(function(){
+var P='c89v2:',FN='c89-progressi.json',API='https://api.github.com';
+var TK=null,GID=null,T=null,st=null;
+function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lw(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function lx(k){try{localStorage.removeItem(k)}catch(e){}}
+TK=ls('c89sync:tok');GID=ls('c89sync:gid');
+function status(t){if(st)st.textContent=t}
+function lts(){return +ls('c89sync:ts')||0}
+function gh(path,opt){
+ opt=opt||{};
+ opt.headers={'Authorization':'Bearer '+TK,'Accept':'application/vnd.github+json','Content-Type':'application/json'};
+ return fetch(API+path,opt).then(function(r){if(!r.ok)throw new Error('GitHub '+r.status);return r.json()})}
+function local(){
+ var o={},i,k;
+ for(k in M)if(k.indexOf(P)===0)o[k]=M[k];
+ try{for(i=0;i<localStorage.length;i++){k=localStorage.key(i);if(k.indexOf(P)===0)o[k]=localStorage.getItem(k)}}catch(e){}
+ return o}
+function findGist(){
+ if(GID)return Promise.resolve(GID);
+ return gh('/gists?per_page=100').then(function(l){
+  var g=l.filter(function(x){return x.files&&x.files[FN]})[0];
+  if(g)return g.id;
+  var f={};f[FN]={content:JSON.stringify({ts:0,d:{}})};
+  return gh('/gists',{method:'POST',body:JSON.stringify({description:'C89 progressi',public:false,files:f})}).then(function(c){return c.id})
+ }).then(function(id){GID=id;lw('c89sync:gid',id);return id})}
+function push(now){
+ if(!TK)return;clearTimeout(T);
+ T=setTimeout(function(){
+  var t=lts();if(!t){t=Date.now();lw('c89sync:ts',String(t))}
+  var body={ts:t,d:local()};
+  findGist().then(function(id){var f={};f[FN]={content:JSON.stringify(body)};return gh('/gists/'+id,{method:'PATCH',body:JSON.stringify({files:f})})}).then(function(){status('Sincronizzato')}).catch(function(e){status('Errore: '+e.message)})},now?0:1500)}
+function pull(){
+ if(!TK)return;status('Sincronizzazione…');
+ findGist().then(function(id){return gh('/gists/'+id)}).then(function(g){
+  var f=g.files&&g.files[FN],r={ts:0,d:{}};
+  try{r=JSON.parse(f.content)}catch(e){}
+  var rts=r.ts||0,mine=lts(),first=!ls('c89sync:linked'),has=Object.keys(r.d||{}).length>0;
+  lw('c89sync:linked','1');
+  if(has&&(first||rts>mine)){
+   var cur=local(),changed=false,k;
+   for(k in r.d){if(cur[k]!==r.d[k]){M[k]=r.d[k];lw(k,r.d[k]);changed=true}}
+   lw('c89sync:ts',String(rts));
+   if(changed){status('Aggiornato da GitHub…');location.reload();return}
+   status('Sincronizzato')
+  }else if(mine>rts||(!has&&Object.keys(local()).length)){push(true)}
+  else status('Sincronizzato')
+ }).catch(function(e){status('Errore: '+e.message)})}
+var _set=S.set;
+S.set=function(k,v){
+ var old=S.get(k);
+ _set.call(S,k,v);
+ if(String(k).indexOf(P)===0&&old!==String(v)){lw('c89sync:ts',String(Date.now()));push(false)}};
+function ui(){
+ var b=document.createElement('button');b.textContent='Sincronizza';
+ b.style.cssText='position:fixed;right:12px;bottom:12px;z-index:9999;padding:6px 10px;font:13px sans-serif;cursor:pointer';
+ var p=document.createElement('div');p.hidden=true;
+ p.style.cssText='position:fixed;right:12px;bottom:52px;z-index:9999;width:280px;padding:10px;font:13px sans-serif;background:#fff;color:#111;border:1px solid #888;border-radius:6px';
+ p.innerHTML='<p style="margin:0 0 8px">Token GitHub (classic) con <b>solo</b> il permesso <b>gist</b>, da incollare su ogni dispositivo. I progressi vanno in un gist privato.</p><input type="password" id="c89tk" placeholder="Token GitHub" autocomplete="off" style="width:100%;box-sizing:border-box;margin-bottom:6px"><button id="c89tks">Salva e sincronizza</button> <button id="c89tkx">Disconnetti</button><div id="c89st" style="margin-top:6px"></div>';
+ document.body.appendChild(b);document.body.appendChild(p);
+ st=p.querySelector('#c89st');
+ if(TK)status('Collegato');
+ b.onclick=function(){p.hidden=!p.hidden};
+ p.querySelector('#c89tks').onclick=function(){var i=p.querySelector('#c89tk'),v=i.value.trim();if(!v)return;TK=v;lw('c89sync:tok',v);i.value='';pull()};
+ p.querySelector('#c89tkx').onclick=function(){TK=null;GID=null;lx('c89sync:tok');lx('c89sync:gid');lx('c89sync:linked');status('Sincronizzazione disattivata')};
+ if(TK)pull()}
+document.addEventListener('visibilitychange',function(){if(!document.hidden)pull()});
+if(document.body)ui();else document.addEventListener('DOMContentLoaded',ui);
+})();
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const done=id=>S.get('c89v2:'+id)==='1';
 const byId=Object.create(null);META.forEach(m=>byId[m.id]=m);
